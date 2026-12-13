@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>吉時吉方批次查詢</title>
+<style>
+  :root { color-scheme: light dark; --line: #8886; --accent: #b4531f; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, "Microsoft JhengHei", sans-serif; max-width: 960px; margin: 0 auto; padding: 16px; line-height: 1.6; }
+  h1 { font-size: 1.35rem; margin: 0; }
+  .sub { opacity: .7; font-size: .85rem; margin-bottom: 16px; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
+  .row > .name { width: 7em; font-weight: 600; }
+  input[type=date], input[type=text], input[type=password], input[type=number] { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
+  input.short { width: 7em; }
+  button { font: inherit; padding: 6px 16px; border: 1px solid var(--accent); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { font-weight: 600; margin: 12px 0 4px; }
+  #log { white-space: pre-wrap; font-size: .85rem; max-height: 12em; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+  #log:empty { display: none; }
+  .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin: 24px 0 6px; }
+  .head h2 { font-size: 1.05rem; margin: 0; }
+  .wrap { overflow-x: auto; }
+  table { border-collapse: collapse; white-space: nowrap; width: 100%; font-size: .9rem; }
+  th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: center; }
+  .chips label { border: 1px solid var(--line); border-radius: 6px; padding: 2px 16px; cursor: pointer; }
+  .chips input { position: absolute; opacity: 0; pointer-events: none; }
+  .chips label:has(input:checked) { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .chips label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+
+<h1>吉時吉方批次查詢</h1>
+<div class="sub">狐狸屋謹製 ver1.0</div>
+
+<form id="gate">
+  <div class="row"><label class="name" for="pw">專用字驗</label><input type="password" id="pw" autocomplete="current-password"><button type="submit" class="primary" id="enter">確認</button></div>
+</form>
+
+<form id="form" hidden>
+  <div class="row"><span class="name">日期</span>
+    <input type="date" id="start" aria-label="開始日期"> ～ <input type="date" id="end" aria-label="結束日期">
+    <small>只查一天時，後面留空</small>
+  </div>
+  <div class="row"><span class="name">吉門</span>
+    <label><input type="checkbox" name="gate" value="休門"> 休門</label>
+    <label><input type="checkbox" name="gate" value="生門"> 生門</label>
+    <label><input type="checkbox" name="gate" value="開門"> 開門</label>
+    <label><input type="checkbox" name="gate" value="景門"> 景門</label>
+  </div>
+  <div class="row chips"><span class="name">每日前幾名</span>
+    <label><input type="radio" name="topn" value="1">1</label>
+    <label><input type="radio" name="topn" value="2">2</label>
+    <label><input type="radio" name="topn" value="3">3</label>
+    <label><input type="radio" name="topn" value="" checked>全部</label>
+  </div>
+  <div class="row"><span class="name">輸出版本</span>
+    <label><input type="checkbox" name="ver" value="原始"> 原始（分數+方位）</label>
+    <label><input type="checkbox" name="ver" value="隱藏分數" checked> 隱藏分數（A/B/C+方位）</label>
+    <label><input type="checkbox" name="ver" value="綜合"> 綜合（A-分數+方位）</label>
+  </div>
+  <div class="row"><label class="name" for="freq">間隔秒數</label><input type="number" id="freq" class="short" value="2" min="1" max="20" step="0.1"></div>
+  <div class="row"><button type="submit" class="primary" id="go">開始排盤</button></div>
+</form>
+
+<div id="status" role="status"></div>
+<div id="log"></div>
+<div id="result"></div>
+
+<script>
+// ↓ Apps Script 部署後，把網址貼在兩個引號中間
+const GAS_URL = 'https://script.google.com/macros/s/AKfycbw1_9FxJQRbJhwmMURN19xJNyK78Vl_B7kKcyIKvvL3fRdmNYzkZcZhAUvWB5jOO19M/exec';
+
+const HOURS = ['子','丑','寅','卯','辰','巳','午','未','申','酉','戌','亥'];
+const GATE_ORDER = ['休門','景門','生門','開門'];   // 與原程式匯出順序相同
+const TRIES = 3;
+let wrong = 0;
+let password = '';   // 通過字驗後才記住，重新整理就清掉
+
+const $ = id => document.getElementById(id);
+const picked = name => [...document.querySelectorAll('input[name=' + name + ']:checked')].map(x => x.value);
+const say = text => { $('status').textContent = text; };
+const log = text => { $('log').textContent += text + '\n'; $('log').scrollTop = $('log').scrollHeight; };
+
+async function callGas(payload) {
+  let res;
+  try {
+    // 不加自訂標頭，瀏覽器才能直接送到 Apps Script
+    res = await fetch(GAS_URL, { method: 'POST', body: JSON.stringify(payload) });
+    return await res.json();
+  } catch (err) {
+    throw new Error('連不到 Apps Script（網址填錯，或部署時「誰可以存取」沒選「任何人」）');
+  }
+}
+
+function dateList(start, end) {
+  const out = [];
+  for (let t = Date.parse(start + 'T00:00:00Z'); t <= Date.parse(end + 'T00:00:00Z'); t += 86400000) {
+    out.push(new Date(t).toISOString().slice(0, 10));
+  }
+  return out;
+}
+
+function toCsv(table) {
+  const esc = v => /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+  return table.map(row => row.map(v => esc(String(v))).join(',')).join('\r\n') + '\r\n';
+}
+
+function download(name, table) {
+  const blob = new Blob(['﻿' + toCsv(table)], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function stamp() {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return '' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '_' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+}
+
+function addBlock(title, buttonText, fileName, table, showTable) {
+  const head = document.createElement('div');
+  head.className = 'head';
+  const h = document.createElement('h2');
+  h.textContent = title;
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = buttonText;
+  b.addEventListener('click', () => download(fileName, table));
+  head.append(h, b);
+  $('result').appendChild(head);
+  if (!showTable) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'wrap';
+  const t = document.createElement('table');
+  table.forEach((row, i) => {
+    const tr = t.insertRow();
+    row.forEach(v => {
+      const cell = document.createElement(i === 0 ? 'th' : 'td');
+      cell.textContent = v;
+      tr.appendChild(cell);
+    });
+  });
+  wrap.appendChild(t);
+  $('result').appendChild(wrap);
+}
+
+function render(days, rows, versions, range) {
+  const time = stamp();
+  addBlock('明細（共 ' + rows.length + ' 筆）', '下載明細 CSV', 'qimen_batch.csv',
+    [['日期','時辰','門','方位','分數','分類','描述','時盤分析'], ...rows], false);
+  GATE_ORDER.forEach(gate => {
+    const withGate = days.filter(d => d.cells[gate]);
+    if (!withGate.length) return;
+    versions.forEach(ver => {
+      const table = [['日期', ...HOURS],
+        ...withGate.map(d => [d.date, ...HOURS.map(h => d.cells[gate][ver][h] || '')])];
+      addBlock(gate + '・' + ver, '下載 CSV', '奇門_' + range + '_' + gate + '_' + ver + '_' + time + '.csv', table, true);
+    });
+  });
+}
+
+$('gate').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!GAS_URL) { say('網頁還沒填 Apps Script 網址'); return; }
+  const pw = $('pw').value;
+  if (!pw) { say('請輸入專用字驗'); return; }
+
+  $('enter').disabled = true;
+  try {
+    say('字驗中…');
+    const check = await callGas({ action: 'check', password: pw });
+    if (!check.ok) {
+      if (check.code === 'locked') {
+        wrong = TRIES;
+        say(check.error);
+        return;   // 按鈕保持鎖住
+      }
+      if (check.code !== 'password') throw new Error(check.error);
+      wrong++;
+      if (wrong >= TRIES) {
+        say('字驗錯誤次數過多，30秒內啟動自毀程序，請把握時間備份資料。');
+        return;
+      }
+      say('字驗錯誤！');
+      return;
+    }
+    wrong = 0;
+    password = pw;
+    $('gate').hidden = true;
+    $('form').hidden = false;
+    say('字驗正確，歡迎使用本工具！');
+  } catch (err) {
+    say(err.message);
+  } finally {
+    $('enter').disabled = wrong >= TRIES;
+  }
+});
+
+$('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const start = $('start').value;
+  const end = $('end').value || start;
+  const gates = picked('gate');
+  const top = picked('topn')[0];
+  let versions = picked('ver');
+  if (!versions.length) versions = ['隱藏分數'];
+
+  if (!start || start > end) { say('日期格式錯誤，請重輸'); return; }
+  if (!gates.length) { say('請至少選一個吉門'); return; }
+  const topN = top ? Number(top) : null;
+  const interval = Math.min(20, Math.max(1, Number($('freq').value) || 2));
+  $('freq').value = interval;
+
+  $('go').disabled = true;
+  $('log').textContent = '';
+  $('result').textContent = '';
+  try {
+    const dates = dateList(start, end);
+    const days = [], rows = [];
+    for (let i = 0; i < dates.length; i++) {
+      say('排盤中：第 ' + (i + 1) + ' / ' + dates.length + ' 天（' + dates[i] + '），請不要關閉網頁');
+      try {
+        const data = await callGas({ password, date: dates[i], gates, topN, interval });
+        if (!data.ok && data.code) { log(data.error); break; }   // 密碼被鎖等情況就停止
+        if (!data.ok) throw new Error(data.error);
+        days.push(data);
+        rows.push(...data.rows);
+        log('📅 ' + data.date + '：寫入 ' + data.rows.length + ' 筆');
+        data.failed.forEach(f => log('   ' + f.hour + '時失敗（' + f.error + '）'));
+      } catch (err) {
+        log('📅 ' + dates[i] + '：整天失敗（' + err.message + '）');
+      }
+    }
+    const range = start === end ? start : start + '至' + end;
+    render(days, rows, versions, range);
+    say(rows.length ? '✅ 排盤完成' : '排盤完成，但沒有任何資料（請看下方紀錄）');
+  } catch (err) {
+    say(err.message);
+  } finally {
+    $('go').disabled = false;
+  }
+});
+</script>
+</body>
+</html>
