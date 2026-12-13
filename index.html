@@ -151,64 +151,109 @@ function stamp() {
   return '' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '_' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
 }
 
-// ── 個人專用登記表（.xlsx），版型照「狐狸專用.xlsx」──
+// ── 個人專用登記表（.xlsx），版型照「狐狸專用_1_易讀版_v7.xlsx」──
 const HOUR_TIMES = ['23-1','1-3','3-5','5-7','7-9','9-11','11-13','13-15','15-17','17-19','19-21','21-23'];
-const HINTS = { B: '登記你挑選的時間', C: '登記你挑選時間的吉方', D: '登記你前往的地點' };
+const HINTS = { C: '填寫實際行走的時間', D: '填寫實際行走的方位', E: '填寫實際前往的地點' };
 
 function registerXlsx(gate, dates, byDate) {
   const x = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const text = (ref, s, v) => v ? `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>` : `<c r="${ref}" s="${s}"/>`;
-  const date = (ref, iso) => `<c r="${ref}" s="8"><v>${(Date.parse(iso + 'T00:00:00Z') - Date.UTC(1899, 11, 30)) / 86400000}</v></c>`;
-  const col = i => String.fromCharCode(71 + i);                 // G..R = 子..亥
-  const shade = (i, plain, blue, pink) => i === 6 ? pink : (i === 4 || i === 5 || i === 7) ? blue : plain;   // 辰巳未淺藍、午粉紅
-  const last = dates.length + 1;
+  const col = i => String.fromCharCode(65 + i);                 // 0..17 = A..R，G..R = 子..亥
+  const solid = rgb => `<patternFill patternType="solid"><fgColor rgb="FF${rgb}"/><bgColor rgb="FF${rgb}"/></patternFill>`;
 
-  let rows = '<row r="1" ht="27" customHeight="1">' + text('A1', 1, '日期') + text('B1', 2, '時間') + text('C1', 1, '吉方') +
-    text('D1', 1, '前往地點') + text('E1', 3, '') + text('F1', 1, '日期') +
-    HOURS.map((h, i) => text(col(i) + '1', shade(i, 4, 5, 6), h + '\n' + HOUR_TIMES[i])).join('') +
-    `<c r="S1" s="7" t="str"><f>"${gate}已完成"&amp;COUNTIF(E2:E${last},"完成")&amp;"日"</f><v>${gate}已完成0日</v></c></row>`;
+  // 樣式：用到哪種組合就登記哪種，回傳它的編號
+  const fonts = [], borders = ['<border><left/><right/><top/><bottom/><diagonal/></border>'], xfs = [];
+  const fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>'];
+  const add = (list, xml) => { const i = list.indexOf(xml); return i < 0 ? list.push(xml) - 1 : i; };
+  const style = ({ size = 11, bold, color = '000000', fill, numFmt = 0, h = 'center', edge }) => {
+    const font = add(fonts, `<font>${bold ? '<b/>' : ''}<sz val="${size}"/><color rgb="FF${color}"/><name val="Microsoft JhengHei"/><family val="2"/><charset val="136"/></font>`);
+    const bg = fill ? add(fills, `<fill>${solid(fill)}</fill>`) : 0;
+    const border = edge ? add(borders, '<border>' + ['left', 'right', 'top', 'bottom'].map((name, i) =>
+      `<${name} style="${edge[i][0]}"><color rgb="FF${edge[i][1]}"/></${name}>`).join('') + '<diagonal/></border>') : 0;
+    return add(xfs, `<xf numFmtId="${numFmt}" fontId="${font}" fillId="${bg}" borderId="${border}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="${h}" vertical="center" wrapText="${h === 'center' ? 1 : 0}"/></xf>`);
+  };
+  style({ h: 'general' });                                      // 0 號＝預設
+
+  // 框線：細灰格線；A、G 左邊和 F、R 右邊是粗黑線
+  const THIN = ['thin', 'D9D9D9'], GREY = ['medium', '7F7F7F'], BLACK = ['medium', '000000'];
+  const edge = (c, top, bottom) => [c === 0 || c === 6 ? BLACK : THIN, c === 5 || c === 17 ? BLACK : THIN, top, bottom];
+  const DAY = [4, 5, 7, 8, 9];                                  // 辰巳未申酉淺藍，午(6)淺紅
+
+  const text = (ref, s, v) => v ? `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>` : `<c r="${ref}" s="${s}"/>`;
+  const row = (r, height, cells) => `<row r="${r}" ht="${height}" customHeight="1">${cells.join('')}</row>`;
+  const end = Math.max(1000, dates.length + 2);
+
+  let rows = row(1, 26, [
+    `<c r="A1" s="${style({ size: 14, bold: true, color: 'C00000', h: 'left' })}" t="str"><f>"${gate}已完成 "&amp;COUNTIF($F$3:$F$${end},"完成")&amp;" 日"</f><v>${gate}已完成 0 日</v></c>`,
+    text('E1', style({ bold: true, h: 'left' }), '盡量挑字母排序前面的走'),
+    text('K1', style({ size: 10, bold: true, color: 'C00000' }), '首選 A'),
+    text('L1', style({ size: 10, bold: true, color: '007A37' }), '次選 B'),
+  ]);
+  const titles = ['日期', '星期', '時間', '吉方', '前往地點', '完成狀態', ...HOURS.map((h, i) => h + '\n' + HOUR_TIMES[i])];
+  rows += row(2, 32, titles.map((v, c) => {
+    const i = c - 6, fill = c < 6 ? '376092' : i === 6 ? 'F4CCCC' : DAY.includes(i) ? 'DDEBF7' : '44546A';
+    const color = fill === '376092' || fill === '44546A' ? 'FFFFFF' : '000000';
+    return text(col(c) + '2', style({ size: 10, bold: true, color, fill, edge: edge(c, BLACK, GREY) }), v);
+  }));
+
   dates.forEach((d, n) => {
-    const r = n + 2, cells = byDate[d] || {}, first = n === 0;
-    rows += `<row r="${r}">` + date('A' + r, d) + text('B' + r, 9, first ? HINTS.B : '') + text('C' + r, 10, first ? HINTS.C : '') +
-      text('D' + r, 10, first ? HINTS.D : '') + text('E' + r, 10, '') + date('F' + r, d) +
-      HOURS.map((h, i) => text(col(i) + r, shade(i, 10, 11, 12), cells[h])).join('') +
-      (first ? text('S' + r, 13, '盡量挑字母排序前面的走') : '') + '</row>';
+    const r = n + 3, cells = byDate[d] || {}, first = n === 0;
+    const day = new Date(d + 'T00:00:00Z').getUTCDay();
+    const ink = day === 6 ? '1F4E99' : day === 0 ? 'C00000' : '000000';   // 週六藍、週日紅
+    const top = day === 1 && !first ? GREY : THIN;                        // 週一上方粗線分週
+    const bottom = n === dates.length - 1 ? BLACK : THIN;
+    const line = c => edge(c, top, bottom);
+    const scores = [...new Set(Object.values(cells).map(v => parseFloat(v)).filter(v => !isNaN(v)))].sort((a, b) => b - a);
+    const hours = HOURS.map(h => String(cells[h] || ''));
+    const shown = hours.map(v => v.replace(/^([A-Z]--?[\d.]+)(?=\D)/, '$1\n'));   // 綜合版：分數和方位之間斷行
+
+    const list = [
+      `<c r="A${r}" s="${style({ color: ink, numFmt: 164, edge: line(0) })}"><v>${(Date.parse(d + 'T00:00:00Z') - Date.UTC(1899, 11, 30)) / 86400000}</v></c>`,
+      text('B' + r, style({ color: ink, edge: line(1) }), '星期' + '日一二三四五六'[day]),
+      text('C' + r, style({ numFmt: 49, edge: line(2) }), first ? HINTS.C : ''),
+      text('D' + r, style({ edge: line(3) }), first ? HINTS.D : ''),
+      text('E' + r, style({ edge: line(4) }), first ? HINTS.E : ''),
+      text('F' + r, style({ edge: line(5) }), ''),
+    ];
+    hours.forEach((v, i) => {
+      // 當天第一名紅、第二名綠；有英文的看英文，原始版看分數
+      const rank = /^[A-Z]/.test(v) ? v[0] : v ? 'AB'[scores.indexOf(parseFloat(v))] : '';
+      const color = rank === 'A' ? 'C00000' : rank === 'B' ? '007A37' : '000000';
+      const fill = i === 6 ? 'FCE9E9' : DAY.includes(i) ? 'EFF5FC' : '';
+      list.push(text(col(i + 6) + r, style({ bold: rank === 'A' || rank === 'B', color, fill, edge: line(i + 6) }), shown[i]));
+    });
+    rows += row(r, first ? 43.5 : shown.some(v => v.includes('\n')) ? 29 : 21, list);
   });
 
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
   const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
   const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-  const cols = [[2,2,17],[3,3,21],[4,4,17],[7,8,7.88],[9,9,8],[10,10,7.88],[11,16,8],[17,18,7.88],[19,19,27.38]];
+  const cols = [[1,1,13.8],[2,2,8],[3,4,9],[5,5,22],[6,6,10],[7,18,9.8]];
+  const rule = (priority, dxf, formula) => `<cfRule type="expression" dxfId="${dxf}" priority="${priority}"><formula>${formula}</formula></cfRule>`;
   // 灰色提示字：內容還是提示時才灰，使用者改掉就變回黑字
   const hints = Object.entries(HINTS).map(([c, v], i) =>
-    `<conditionalFormatting sqref="${c}2"><cfRule type="cellIs" dxfId="0" priority="${i + 1}" operator="equal"><formula>"${v}"</formula></cfRule></conditionalFormatting>`).join('');
-  const sheet = `${head}<worksheet xmlns="${ns}"><sheetViews><sheetView workbookViewId="0"/></sheetViews>` +
-    '<sheetFormatPr defaultColWidth="12.63" defaultRowHeight="15.75" customHeight="1"/><cols>' +
+    `<conditionalFormatting sqref="${c}3"><cfRule type="cellIs" dxfId="3" priority="${i + 4}" operator="equal"><formula>"${v}"</formula></cfRule></conditionalFormatting>`).join('');
+  const sheet = `${head}<worksheet xmlns="${ns}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>` +
+    '<sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane xSplit="2" ySplit="2" topLeftCell="C3" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight" activeCell="C3" sqref="C3"/></sheetView></sheetViews>' +
+    '<sheetFormatPr defaultRowHeight="15.75"/><cols>' +
     cols.map(([a, b, w]) => `<col min="${a}" max="${b}" width="${w}" customWidth="1"/>`).join('') +
-    `</cols><sheetData>${rows}</sheetData>${hints}<dataValidations count="1"><dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="E2:E${last}"><formula1>"完成,未完成"</formula1></dataValidation></dataValidations></worksheet>`;
+    `</cols><sheetData>${rows}</sheetData><mergeCells count="2"><mergeCell ref="A1:D1"/><mergeCell ref="E1:J1"/></mergeCells>` +
+    `<conditionalFormatting sqref="F3:F${end}">${rule(1, 0, 'F3="完成"')}</conditionalFormatting>` +
+    `<conditionalFormatting sqref="G3:R${end}">${rule(2, 1, 'LEFT(G3,1)="A"')}${rule(3, 2, 'LEFT(G3,1)="B"')}</conditionalFormatting>` + hints +
+    `<dataValidations count="1"><dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="F3:F${end}"><formula1>"完成,未完成"</formula1></dataValidation></dataValidations>` +
+    '<pageMargins left="0.3" right="0.3" top="0.4" bottom="0.4" header="0.5" footer="0.5"/><pageSetup paperSize="9" orientation="landscape" fitToHeight="0"/></worksheet>';
 
-  const font = (rgb, b) => `<font>${b ? '<b/>' : ''}<sz val="10"/><color rgb="${rgb}"/><name val="Arial"/></font>`;
-  const fill = rgb => `<fill><patternFill patternType="solid"><fgColor rgb="${rgb}"/><bgColor rgb="${rgb}"/></patternFill></fill>`;
-  const xf = (fontId, fillId, numFmtId, align) => `<xf numFmtId="${numFmtId}" fontId="${fontId}" fillId="${fillId}" borderId="0" xfId="0" applyFont="1" applyFill="1" applyNumberFormat="1" applyAlignment="1"><alignment vertical="bottom"${align}/></xf>`;
-  const center = ' horizontal="center"', wrap = ' horizontal="center" wrapText="1"';
-  const xfs = [
-    xf(0,0,0,''), xf(1,0,0,center), xf(1,0,49,center), xf(0,0,0,''),           // 0 預設 1~3 標題
-    xf(0,0,0,wrap), xf(0,2,0,wrap), xf(0,3,0,wrap), xf(2,0,0,''),              // 4~6 時辰標題 7 紅字
-    xf(0,0,164,' horizontal="right"'), xf(0,0,49,''), xf(0,0,0,''),            // 8 日期 9 時間(文字) 10 一般
-    xf(0,2,0,''), xf(0,3,0,''), xf(3,0,0,''),                                  // 11 藍 12 粉 13 灰字
-  ];
+  const dxf = (rgb, bg) => `<dxf><font>${rgb === '999999' ? '' : '<b/>'}<color rgb="FF${rgb}"/></font>${bg ? `<fill>${solid(bg)}</fill>` : ''}</dxf>`;
   const styles = `${head}<styleSheet xmlns="${ns}"><numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy/m/d"/></numFmts>` +
-    `<fonts count="4">${font('FF000000')}${font('FF000000', true)}${font('FFFF0000', true)}${font('FF999999')}</fonts>` +
-    `<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${fill('FFD0E0E3')}${fill('FFEA9999')}</fills>` +
-    '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    `<fonts count="${fonts.length}">${fonts.join('')}</fonts><fills count="${fills.length}">${fills.join('')}</fills>` +
+    `<borders count="${borders.length}">${borders.join('')}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
     `<cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
-    '<dxfs count="1"><dxf><font><color rgb="FF999999"/></font></dxf></dxfs></styleSheet>';
+    `<dxfs count="4">${dxf('006100', 'C6EFCE')}${dxf('C00000')}${dxf('007A37')}${dxf('999999')}</dxfs></styleSheet>`;
 
   const type = 'application/vnd.openxmlformats-officedocument.spreadsheetml';
   return zip({
     '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${type}.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${type}.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="${type}.styles+xml"/></Types>`,
     '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
-    'xl/workbook.xml': `${head}<workbook xmlns="${ns}" xmlns:r="${rel}"><sheets><sheet name="工作表1" sheetId="1" r:id="rId1"/></sheets><calcPr fullCalcOnLoad="1"/></workbook>`,
+    'xl/workbook.xml': `${head}<workbook xmlns="${ns}" xmlns:r="${rel}"><sheets><sheet name="工作表1" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">'工作表1'!$1:$2</definedName></definedNames><calcPr fullCalcOnLoad="1"/></workbook>`,
     'xl/_rels/workbook.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
     'xl/styles.xml': styles,
     'xl/worksheets/sheet1.xml': sheet,
