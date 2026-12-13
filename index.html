@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>吉時吉方批次查詢</title>
 <style>
-  :root { color-scheme: light dark; --line: #8886; --accent: #b4531f; }
+  :root { color-scheme: dark; --line: #8886; --accent: #b4531f; }
+  :root[data-theme=light] { color-scheme: light; }
   * { box-sizing: border-box; }
   body { font-family: system-ui, "Microsoft JhengHei", sans-serif; max-width: 960px; margin: 0 auto; padding: 16px; line-height: 1.6; }
   h1 { font-size: 1.35rem; margin: 0; }
@@ -23,6 +24,12 @@
   .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin: 24px 0 6px; }
   .head h2 { font-size: 1.05rem; margin: 0; }
   .wrap { overflow-x: auto; }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+  .bar { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+  .bar[hidden] { display: none; }
+  .bar progress { flex: 1; height: 14px; accent-color: var(--accent); }
+  .bar span { min-width: 3.5em; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
   table { border-collapse: collapse; white-space: nowrap; width: 100%; font-size: .9rem; }
   th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: center; }
   .chips label { border: 1px solid var(--line); border-radius: 6px; padding: 2px 16px; cursor: pointer; }
@@ -33,8 +40,11 @@
 </head>
 <body>
 
-<h1>吉時吉方批次查詢</h1>
-<div class="sub">狐狸屋謹製 ver1.0</div>
+<div class="top">
+  <div><h1>吉時吉方批次查詢</h1>
+  <div class="sub">狐狸屋謹製 ver1.0</div></div>
+  <button type="button" id="theme">☀️ 淺色</button>
+</div>
 
 <form id="gate">
   <div class="row"><label class="name" for="pw">專用字驗</label><input type="password" id="pw" autocomplete="current-password"><button type="submit" class="primary" id="enter">確認</button></div>
@@ -67,6 +77,7 @@
 </form>
 
 <div id="status" role="status"></div>
+<div class="bar" id="bar" hidden><progress id="prog" max="100" value="0" aria-label="排盤進度"></progress><span id="pct">0%</span></div>
 <div id="log"></div>
 <div id="result"></div>
 
@@ -84,6 +95,18 @@ const $ = id => document.getElementById(id);
 const picked = name => [...document.querySelectorAll('input[name=' + name + ']:checked')].map(x => x.value);
 const say = text => { $('status').textContent = text; };
 const log = text => { $('log').textContent += text + '\n'; $('log').scrollTop = $('log').scrollHeight; };
+
+function progress(done, total) {
+  const p = Math.round(done / total * 100);
+  $('prog').value = p;
+  $('pct').textContent = p + '%';
+}
+
+$('theme').addEventListener('click', () => {
+  const light = document.documentElement.dataset.theme !== 'light';
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  $('theme').textContent = light ? '🌙 深色' : '☀️ 淺色';
+});
 
 async function callGas(payload) {
   let res;
@@ -110,7 +133,10 @@ function toCsv(table) {
 }
 
 function download(name, table) {
-  const blob = new Blob(['﻿' + toCsv(table)], { type: 'text/csv;charset=utf-8' });
+  save(name, new Blob(['﻿' + toCsv(table)], { type: 'text/csv;charset=utf-8' }));
+}
+
+function save(name, blob) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name;
@@ -125,16 +151,104 @@ function stamp() {
   return '' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '_' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
 }
 
-function addBlock(title, buttonText, fileName, table, showTable) {
+// ── 個人專用登記表（.xlsx），版型照「狐狸專用.xlsx」──
+const HOUR_TIMES = ['23-1','1-3','3-5','5-7','7-9','9-11','11-13','13-15','15-17','17-19','19-21','21-23'];
+const HINTS = { B: '登記你挑選的時間', C: '登記你挑選時間的吉方', D: '登記你前往的地點' };
+
+function registerXlsx(gate, dates, byDate) {
+  const x = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const text = (ref, s, v) => v ? `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>` : `<c r="${ref}" s="${s}"/>`;
+  const date = (ref, iso) => `<c r="${ref}" s="8"><v>${(Date.parse(iso + 'T00:00:00Z') - Date.UTC(1899, 11, 30)) / 86400000}</v></c>`;
+  const col = i => String.fromCharCode(71 + i);                 // G..R = 子..亥
+  const shade = (i, plain, blue, pink) => i === 6 ? pink : (i === 4 || i === 5 || i === 7) ? blue : plain;   // 辰巳未淺藍、午粉紅
+  const last = dates.length + 1;
+
+  let rows = '<row r="1" ht="27" customHeight="1">' + text('A1', 1, '日期') + text('B1', 2, '時間') + text('C1', 1, '吉方') +
+    text('D1', 1, '前往地點') + text('E1', 3, '') + text('F1', 1, '日期') +
+    HOURS.map((h, i) => text(col(i) + '1', shade(i, 4, 5, 6), h + '\n' + HOUR_TIMES[i])).join('') +
+    `<c r="S1" s="7" t="str"><f>"${gate}已完成"&amp;COUNTIF(E2:E${last},"完成")&amp;"日"</f><v>${gate}已完成0日</v></c></row>`;
+  dates.forEach((d, n) => {
+    const r = n + 2, cells = byDate[d] || {}, first = n === 0;
+    rows += `<row r="${r}">` + date('A' + r, d) + text('B' + r, 9, first ? HINTS.B : '') + text('C' + r, 10, first ? HINTS.C : '') +
+      text('D' + r, 10, first ? HINTS.D : '') + text('E' + r, 10, '') + date('F' + r, d) +
+      HOURS.map((h, i) => text(col(i) + r, shade(i, 10, 11, 12), cells[h])).join('') +
+      (first ? text('S' + r, 13, '盡量挑字母排序前面的走') : '') + '</row>';
+  });
+
+  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const cols = [[2,2,17],[3,3,21],[4,4,17],[7,8,7.88],[9,9,8],[10,10,7.88],[11,16,8],[17,18,7.88],[19,19,27.38]];
+  // 灰色提示字：內容還是提示時才灰，使用者改掉就變回黑字
+  const hints = Object.entries(HINTS).map(([c, v], i) =>
+    `<conditionalFormatting sqref="${c}2"><cfRule type="cellIs" dxfId="0" priority="${i + 1}" operator="equal"><formula>"${v}"</formula></cfRule></conditionalFormatting>`).join('');
+  const sheet = `${head}<worksheet xmlns="${ns}"><sheetViews><sheetView workbookViewId="0"/></sheetViews>` +
+    '<sheetFormatPr defaultColWidth="12.63" defaultRowHeight="15.75" customHeight="1"/><cols>' +
+    cols.map(([a, b, w]) => `<col min="${a}" max="${b}" width="${w}" customWidth="1"/>`).join('') +
+    `</cols><sheetData>${rows}</sheetData>${hints}<dataValidations count="1"><dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="E2:E${last}"><formula1>"完成,未完成"</formula1></dataValidation></dataValidations></worksheet>`;
+
+  const font = (rgb, b) => `<font>${b ? '<b/>' : ''}<sz val="10"/><color rgb="${rgb}"/><name val="Arial"/></font>`;
+  const fill = rgb => `<fill><patternFill patternType="solid"><fgColor rgb="${rgb}"/><bgColor rgb="${rgb}"/></patternFill></fill>`;
+  const xf = (fontId, fillId, numFmtId, align) => `<xf numFmtId="${numFmtId}" fontId="${fontId}" fillId="${fillId}" borderId="0" xfId="0" applyFont="1" applyFill="1" applyNumberFormat="1" applyAlignment="1"><alignment vertical="bottom"${align}/></xf>`;
+  const center = ' horizontal="center"', wrap = ' horizontal="center" wrapText="1"';
+  const xfs = [
+    xf(0,0,0,''), xf(1,0,0,center), xf(1,0,49,center), xf(0,0,0,''),           // 0 預設 1~3 標題
+    xf(0,0,0,wrap), xf(0,2,0,wrap), xf(0,3,0,wrap), xf(2,0,0,''),              // 4~6 時辰標題 7 紅字
+    xf(0,0,164,' horizontal="right"'), xf(0,0,49,''), xf(0,0,0,''),            // 8 日期 9 時間(文字) 10 一般
+    xf(0,2,0,''), xf(0,3,0,''), xf(3,0,0,''),                                  // 11 藍 12 粉 13 灰字
+  ];
+  const styles = `${head}<styleSheet xmlns="${ns}"><numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy/m/d"/></numFmts>` +
+    `<fonts count="4">${font('FF000000')}${font('FF000000', true)}${font('FFFF0000', true)}${font('FF999999')}</fonts>` +
+    `<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${fill('FFD0E0E3')}${fill('FFEA9999')}</fills>` +
+    '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    `<cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
+    '<dxfs count="1"><dxf><font><color rgb="FF999999"/></font></dxf></dxfs></styleSheet>';
+
+  const type = 'application/vnd.openxmlformats-officedocument.spreadsheetml';
+  return zip({
+    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${type}.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${type}.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="${type}.styles+xml"/></Types>`,
+    '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+    'xl/workbook.xml': `${head}<workbook xmlns="${ns}" xmlns:r="${rel}"><sheets><sheet name="工作表1" sheetId="1" r:id="rId1"/></sheets><calcPr fullCalcOnLoad="1"/></workbook>`,
+    'xl/_rels/workbook.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
+    'xl/styles.xml': styles,
+    'xl/worksheets/sheet1.xml': sheet,
+  });
+}
+
+// xlsx 就是一個 zip，這裡用不壓縮的方式打包，不需要外掛程式庫
+function zip(files) {
+  const table = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+  const crc32 = buf => (buf.reduce((c, b) => table[(c ^ b) & 255] ^ (c >>> 8), 0xFFFFFFFF) ^ 0xFFFFFFFF) >>> 0;
+  const le = (...pairs) => { const out = []; pairs.forEach(([v, n]) => { for (let i = 0; i < n; i++) out.push((v >>> (8 * i)) & 255); }); return new Uint8Array(out); };
+  const enc = new TextEncoder(), parts = [], dir = [];
+  let offset = 0;
+  Object.entries(files).forEach(([name, content]) => {
+    const n = enc.encode(name), data = enc.encode(content);
+    const common = [[20,2],[0x0800,2],[0,2],[0,2],[0x21,2],[crc32(data),4],[data.length,4],[data.length,4],[n.length,2],[0,2]];
+    parts.push(le([0x04034b50,4], ...common), n, data);
+    dir.push(le([0x02014b50,4], [20,2], ...common, [0,2],[0,2],[0,2],[0,4],[offset,4]), n);
+    offset += 30 + n.length + data.length;
+  });
+  const size = dir.reduce((s, p) => s + p.length, 0), count = dir.length / 2;
+  return new Blob([...parts, ...dir, le([0x06054b50,4],[0,2],[0,2],[count,2],[count,2],[size,4],[offset,4],[0,2])],
+    { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+
+function addBlock(title, buttons, table, showTable) {
   const head = document.createElement('div');
   head.className = 'head';
   const h = document.createElement('h2');
   h.textContent = title;
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.textContent = buttonText;
-  b.addEventListener('click', () => download(fileName, table));
-  head.append(h, b);
+  const btns = document.createElement('div');
+  btns.className = 'btns';
+  buttons.forEach(([text, run]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    b.addEventListener('click', run);
+    btns.appendChild(b);
+  });
+  head.append(h, btns);
   $('result').appendChild(head);
   if (!showTable) return;
   const wrap = document.createElement('div');
@@ -152,9 +266,9 @@ function addBlock(title, buttonText, fileName, table, showTable) {
   $('result').appendChild(wrap);
 }
 
-function render(days, rows, versions, range) {
+function render(days, rows, versions, range, dates) {
   const time = stamp();
-  addBlock('明細（共 ' + rows.length + ' 筆）', '下載明細 CSV', 'qimen_batch.csv',
+  addBlock('明細（共 ' + rows.length + ' 筆）', [],
     [['日期','時辰','門','方位','分數','分類','描述','時盤分析'], ...rows], false);
   GATE_ORDER.forEach(gate => {
     const withGate = days.filter(d => d.cells[gate]);
@@ -162,7 +276,12 @@ function render(days, rows, versions, range) {
     versions.forEach(ver => {
       const table = [['日期', ...HOURS],
         ...withGate.map(d => [d.date, ...HOURS.map(h => d.cells[gate][ver][h] || '')])];
-      addBlock(gate + '・' + ver, '下載 CSV', '奇門_' + range + '_' + gate + '_' + ver + '_' + time + '.csv', table, true);
+      const byDate = Object.fromEntries(withGate.map(d => [d.date, d.cells[gate][ver]]));
+      const tail = '_' + gate + '_' + ver + '_' + time;
+      addBlock(gate + '・' + ver, [
+        ['下載 CSV', () => download('奇門_' + range + tail + '.csv', table)],
+        ['個人專用登記表', () => save('個人專用登記表_' + range + tail + '.xlsx', registerXlsx(gate, dates, byDate))],
+      ], table, true);
     });
   });
 }
@@ -225,6 +344,8 @@ $('form').addEventListener('submit', async e => {
   try {
     const dates = dateList(start, end);
     const days = [], rows = [];
+    progress(0, dates.length);
+    $('bar').hidden = false;
     for (let i = 0; i < dates.length; i++) {
       say('排盤中：第 ' + (i + 1) + ' / ' + dates.length + ' 天（' + dates[i] + '），請不要關閉網頁');
       try {
@@ -238,9 +359,10 @@ $('form').addEventListener('submit', async e => {
       } catch (err) {
         log('📅 ' + dates[i] + '：整天失敗（' + err.message + '）');
       }
+      progress(i + 1, dates.length);
     }
     const range = start === end ? start : start + '至' + end;
-    render(days, rows, versions, range);
+    render(days, rows, versions, range, dates);
     say(rows.length ? '✅ 排盤完成' : '排盤完成，但沒有任何資料（請看下方紀錄）');
   } catch (err) {
     say(err.message);
